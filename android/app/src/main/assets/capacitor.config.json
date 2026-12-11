@@ -1,0 +1,9 @@
+{
+	"appId": "com.halfrpm.pixelstudio",
+	"appName": "Pixel Studio",
+	"webDir": "www",
+	"server": {
+		"androidScheme": "http",
+		"cleartext": true
+	}
+}
