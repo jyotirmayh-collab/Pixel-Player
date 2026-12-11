@@ -73,6 +73,8 @@
       <div><label>Framing</label><select id="fit"><option value="cover">Fill (crop)</option><option value="contain">Fit (bars)</option></select></div>
       <div><label>Effect</label><select id="effect"><option value="none">None</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="scanlines">Scanlines</option><option value="tint">Tint</option></select></div>
     </div>
+    <label>Mood presets (a starting point, tweak after)</label>
+    <div id="moods" class="row" style="flex-wrap:wrap;gap:6px"></div>
     <div class="checks">
       <label><input type="checkbox" id="reverse"> Reverse</label>
       <label><input type="checkbox" id="pingpong"> Ping-pong</label>
@@ -82,11 +84,17 @@
   </section>
 
   <section id="ask" hidden>
-    <h2>Ask Claude</h2>
+    <h2>Ask AI</h2>
     <div id="chat"></div>
     <textarea id="prompt" placeholder=""></textarea>
     <div class="row" style="margin-top:8px"><button id="send" class="primary">Send</button></div>
-    <p class="hint">Claude can't draw new video. It reads your request and sets the conversion controls above (speed, colours, effects, trim…). Needs an API key in Settings.</p>
+    <textarea id="manualout" readonly hidden style="margin-top:8px;min-height:80px;color:var(--dim)"></textarea>
+    <div id="manual">
+      <label>No-key mode: paste the AI's reply here</label>
+      <textarea id="reply" placeholder='Copy the reply from the chat app (it starts with {"say": ...) and paste it here'></textarea>
+      <div class="row" style="margin-top:8px"><button id="apply">Apply reply</button></div>
+    </div>
+    <p class="hint" id="askhint"></p>
   </section>
 
   <section id="out" hidden>
@@ -102,11 +110,11 @@
   <section style="margin-top:12px">
     <details id="set">
       <summary>Settings</summary>
-      <label>Anthropic API key (stored only on this phone)</label>
-      <input type="password" id="key" placeholder="sk-ant-..." autocomplete="off">
+      <label>Gemini API key (free, no card: aistudio.google.com → Get API key)</label>
+      <input type="password" id="key" placeholder="AIza..." autocomplete="off">
       <label>Model</label>
-      <input type="text" id="model" placeholder="claude-sonnet-5-5">
-      <p class="hint">API usage is billed to your Anthropic API account, separate from the Claude app subscription.</p>
+      <input type="text" id="model" placeholder="gemini-3.8-flash">
+      <p class="hint">Optional. Without a key the app still works by copy and paste into any chat app. Free-tier requests may be used by Google to improve its products, and Google changes model names and limits now and then (if it says "model not found", type a current Flash model name from AI Studio).</p>
     </details>
   </section>
 </main>
@@ -120,13 +128,13 @@ const store = {
 };
 
 // ---- conversion settings (Claude edits these too) ----
-const DEF = { fps:10, colors:16, sat:1.4, contrast:1.15, bright:0, speed:1, shake:0, zoom:1, panx:0, pany:0,
+const DEF = { fps:10, colors:16, sat:1.4, contrast:1.15, bright:0, speed:1, shake:0, wobble:0, bounce:0, pulse:0, zoom:1, panx:0, pany:0,
               start:0, end:0, reverse:false, pingpong:false, flip:false, fit:"cover", effect:"none", tint:"#ffb066" };
 const S = Object.assign({}, DEF);
 const RANGE = { fps:[2,15,1], colors:[2,16,1], sat:[0,3,.05], contrast:[.5,2,.05], bright:[-60,60,1],
-                speed:[.25,4,.05], shake:[0,4,1], zoom:[1,4,.05], panx:[-1,1,.05], pany:[-1,1,.05] };
+                speed:[.25,4,.05], shake:[0,4,1], wobble:[0,8,1], bounce:[0,12,1], pulse:[0,.4,.02], zoom:[1,4,.05], panx:[-1,1,.05], pany:[-1,1,.05] };
 const LABEL = { fps:"Frames/sec", colors:"Colours", sat:"Saturation", contrast:"Contrast", bright:"Brightness",
-                speed:"Speed", shake:"Shake (px)", zoom:"Zoom", panx:"Pan X", pany:"Pan Y" };
+                speed:"Speed", shake:"Shake (px)", wobble:"Wobble (px)", bounce:"Bounce (px)", pulse:"Pulse", zoom:"Zoom", panx:"Pan X", pany:"Pan Y" };
 const ENUM = { fit:["cover","contain"], effect:["none","grayscale","sepia","invert","scanlines","tint"] };
 const BOOL = ["reverse","pingpong","flip"];
 
@@ -200,8 +208,11 @@ async function extract(my) {
     await seek(clamp(S.start + i * S.speed / S.fps, 0, Math.max(0, dur - 0.05)));
     x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = "#000"; x.fillRect(0, 0, W, H);
     if (S.flip) x.setTransform(-1, 0, 0, 1, W, 0);
-    const jx = S.shake ? Math.round((Math.random() * 2 - 1) * S.shake) : 0, jy = S.shake ? Math.round((Math.random() * 2 - 1) * S.shake) : 0;
-    x.drawImage(vid, sx, sy, sw, sh, jx, jy, W, H);
+    // motion: the picture is drawn a little bigger than the screen so moving it never shows black edges
+    const ex = 1 + (S.shake + S.wobble + S.bounce) * .015, sc = ex * (1 + S.pulse * (.5 + .5 * Math.sin(i * 1.1)));
+    const dw = W * sc, dh = H * sc, mgx = (dw - W) / 2, mgy = (dh - H) / 2, r = () => Math.random() * 2 - 1;
+    const jx = clamp(Math.round(S.shake * r() + S.wobble * Math.sin(i * .9)), -mgx, mgx), jy = clamp(Math.round(S.shake * r() - S.bounce * Math.abs(Math.sin(i * .7))), -mgy, mgy);
+    x.drawImage(vid, sx, sy, sw, sh, Math.round(-mgx + jx), Math.round(-mgy + jy), dw, dh);
     out.push(x.getImageData(0, 0, W, H).data);
     if (i % 5 === 0) { status(`Reading frames ${i + 1}/${n}…`); await new Promise(r => setTimeout(r)); }
   }
@@ -287,7 +298,7 @@ function play() {
 function schedule() { clearTimeout(deb); deb = setTimeout(rebuild, 350); }
 async function rebuild() {
   if (!dur) return;
-  const my = ++job, key = JSON.stringify([S.start, S.end, S.fps, S.speed, S.zoom, S.panx, S.pany, S.flip, S.fit, S.shake]);
+  const my = ++job, key = JSON.stringify([S.start, S.end, S.fps, S.speed, S.zoom, S.panx, S.pany, S.flip, S.fit, S.shake, S.wobble, S.bounce, S.pulse]);
   try {
     if (key !== rawKey) { const r = await extract(my); if (!r) return; raw = r; rawKey = key; }
     status("Converting…"); await new Promise(r => setTimeout(r));
@@ -365,30 +376,55 @@ async function sendToEsp() {
 const SYSTEM = `You are the control brain of a phone app that converts a user's video into a tiny 160x90 pixel-art animation (max 16 colours) shown on a small ESP32 screen. You cannot generate video or images. You only choose conversion settings. Reply with ONLY one JSON object, no markdown:
 {"say":"one or two short sentences to the user","settings":{...}}
 "settings" may contain any of these keys (omit the ones that should stay):
-shake (0-4, pixels of random jitter per frame, good for angry or scared), fps (2-15), colors (2-16), sat (0-3, 1 = original), contrast (0.5-2), bright (-60..60), speed (0.25-4, 2 = twice as fast), zoom (1-4), panx and pany (-1..1), start and end (seconds inside the video), reverse, pingpong, flip (true/false), fit ("cover" crops to fill, "contain" keeps the whole frame with black bars), effect ("none","grayscale","sepia","invert","scanlines","tint"), tint (#rrggbb, used by effect "tint"; e.g. old green gameboy = effect tint, tint #9bbc0f, colors 4).
+shake (0-4, random jitter, good for angry/scared), wobble (0-8, side-to-side sway, funny/sleepy), bounce (0-12, up-and-down hops, cute/excited/funny), pulse (0-0.4, zoom in and out like a heartbeat or a punch), fps (2-15), colors (2-16), sat (0-3, 1 = original), contrast (0.5-2), bright (-60..60), speed (0.25-4, 2 = twice as fast), zoom (1-4), panx and pany (-1..1), start and end (seconds inside the video), reverse, pingpong, flip (true/false), fit ("cover" crops to fill, "contain" keeps the whole frame with black bars), effect ("none","grayscale","sepia","invert","scanlines","tint"), tint (#rrggbb, used by effect "tint"; e.g. old green gameboy = effect tint, tint #9bbc0f, colors 4).
 The ESP32 holds two animations: "loop" (idle, plays forever) and "touch" (plays once each time the user touches the screen, then the loop resumes). TOUCH RULE: if the message says Tab: TOUCH, the user is already designing the touch animation: apply their request directly (if it is too vague to act on, ask one short question with 3-4 options). If the message says Tab: LOOP and the user mentions touching/tapping the screen or a touch reaction and has NOT yet said what animation they want, do not guess. Put a question in "say" asking what the touch animation should look like, and offer 3-4 options that can be made from the loop video with these controls, e.g. angry shaking and red tint, fast speed-up, reverse/rewind, colour flash with invert, a different clip (trim start/end). Leave "settings" empty. Once they answer, tell them to open the "On touch" tab to apply it (you can still describe the settings).
-If the request cannot be done with these settings, say so honestly in "say" and give the closest settings. Fewer colours and lower fps look more retro.`;
+If the request cannot be done with these settings, say so honestly in "say" and give the closest settings. Fewer colours and lower fps look more retro. Mood recipes: angry = tint #ff3b30 + shake 3 + faster; funny = wobble + bounce + pingpong + saturated; cute = slow gentle bounce, soft contrast, brighter; scared = shake + pulse + pale and dark; excited = big bounce + pulse + fast; sleepy = slow, wobble 2, bluish tint; sad = slow, desaturated, darker. If frame images are attached, look at them and choose settings that suit what is in the video (e.g. a cat, a person, a car); mention what you see in "say".`;
+
+const context = text => `Video: ${dur.toFixed(1)} s, ${vid.videoWidth}x${vid.videoHeight}. Tab: ${cur === "touch" ? "TOUCH animation (plays once when the screen is touched)" : "idle LOOP animation"}. Current settings: ${JSON.stringify(S)}\nRequest: ${text}`;
+
+function applyReply(reply) {            // same for the API and for a reply pasted from the Claude app
+  const m = reply.match(/\{[\s\S]*\}/); let o = {};
+  try { o = JSON.parse(m[0]); } catch (e) { o = { say: reply.slice(0, 300) }; }
+  bubble("c", o.say || "Done.");
+  if (o.settings && typeof o.settings === "object") applyClaude(o.settings);
+}
+
+function toContents(msgs) {             // Gemini format; the newest message also carries three small frames of the video
+  const out = msgs.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
+  if (raw && raw.length) {
+    const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d"), img = x.createImageData(W, H);
+    const pics = [0, raw.length >> 1, raw.length - 1].map(i => { img.data.set(raw[i]); x.putImageData(img, 0, 0); return { inline_data: { mime_type: "image/png", data: c.toDataURL("image/png").split(",")[1] } }; });
+    out[out.length - 1].parts.unshift(...pics, { text: "(three frames of the video: start, middle, end)" });
+  }
+  return out;
+}
 
 async function askClaude() {
   const text = $("prompt").value.trim(), key = store.get("pc_key");
   if (!text) return;
-  if (!key) { $("set").open = true; return status("Add your Anthropic API key in Settings first.", "bad"); }
-  bubble("u", text); $("prompt").value = ""; $("send").disabled = true; status("Asking Claude…");
-  hist.push({ role: "user", content: `Video: ${dur.toFixed(1)} s, ${vid.videoWidth}x${vid.videoHeight}. Tab: ${cur === "touch" ? "TOUCH animation (plays once when the screen is touched)" : "idle LOOP animation"}. Current settings: ${JSON.stringify(S)}\nRequest: ${text}` });
+  bubble("u", text); $("prompt").value = "";
+  if (!key) {                           // free route: copy the prompt, paste it into a chat app, paste the reply back
+    const full = SYSTEM + "\n\n---\n" + context(text), box = $("manualout");
+    box.value = full; box.hidden = false; box.select();
+    try { await navigator.clipboard.writeText(full); status("Copied. Open a chat app (Claude, Gemini…), paste it, send, then copy the reply and paste it below.", "ok"); }
+    catch (e) { status("Press and hold the grey box, Select all, Copy. Then paste it into a chat app.", "ok"); }
+    return;
+  }
+  $("send").disabled = true; status("Asking Gemini…");
+  hist.push({ role: "user", content: context(text) });
   try {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
+    const model = store.get("pc_model") || "gemini-3.8-flash";
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-      body: JSON.stringify({ model: store.get("pc_model") || "claude-sonnet-5-5", max_tokens: 700, system: SYSTEM, messages: hist.slice(-10) })
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: toContents(hist.slice(-10)), generationConfig: { responseMimeType: "application/json", maxOutputTokens: 700 } })
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error && data.error.message || "HTTP " + r.status);
-    const reply = data.content.map(b => b.text || "").join("");
+    const reply = (data.candidates && data.candidates[0] && data.candidates[0].content.parts || []).map(b => b.text || "").join("");
+    if (!reply) throw new Error("empty answer (blocked or out of free quota)");
     hist.push({ role: "assistant", content: reply });
-    const m = reply.match(/\{[\s\S]*\}/); let o = {};
-    try { o = JSON.parse(m[0]); } catch (e) { o = { say: reply.slice(0, 300) }; }
-    bubble("c", o.say || "Done.");
-    if (o.settings && typeof o.settings === "object") applyClaude(o.settings);
+    applyReply(reply);
     status("");
   } catch (e) { hist.pop(); bubble("e", e.message); status(""); }
   $("send").disabled = false;
@@ -420,7 +456,7 @@ $("file").addEventListener("change", e => {
 
 const TXT = {
   loop: { vh: "Video for the idle loop", outh: "Send the loop to the ESP32", hint: "This plays forever on the display.", ph: "e.g. make it look like an old green gameboy, slower, loop back and forth" },
-  touch: { vh: "Video for the touch animation", outh: "Send the touch animation to the ESP32", hint: "This plays once every time you touch the screen, then the loop comes back. Use the loop video again or choose a new one, then tell Claude what the touch should do.", ph: "e.g. the cat wakes up angry: shake, red tint, fast, then rewind" }
+  touch: { vh: "Video for the touch animation", outh: "Send the touch animation to the ESP32", hint: "This plays once every time you touch the screen, then the loop comes back. Use the loop video again or choose a new one, then tell the AI what the touch should do.", ph: "e.g. the cat wakes up angry: shake, red tint, fast, then rewind" }
 };
 function paintTab() {
   $("tab-loop").className = cur === "loop" ? "primary" : ""; $("tab-touch").className = cur === "touch" ? "primary" : "";
@@ -446,11 +482,30 @@ function switchTab(t) {
 $("tab-loop").onclick = () => switchTab("loop"); $("tab-touch").onclick = () => switchTab("touch");
 $("usefirst").onclick = () => { const l = slots.loop; slots.touch = { url: l.url, name: l.name }; loadVideo(l.url, l.name); };
 
+const BASE = { shake:0, wobble:0, bounce:0, pulse:0, effect:"none", reverse:false, pingpong:false, speed:1, fps:10, sat:1.4, contrast:1.15, bright:0, colors:16 };
+const MOODS = {
+  Angry:   { effect:"tint", tint:"#ff3b30", shake:3, pulse:.1, speed:1.6, fps:12, sat:1.8, contrast:1.4 },
+  Funny:   { wobble:5, bounce:6, pingpong:true, speed:1.3, fps:12, sat:2.2, contrast:1.2 },
+  Cute:    { bounce:4, pulse:.08, speed:.8, fps:8, sat:1.8, contrast:.9, bright:20 },
+  Scared:  { shake:2, wobble:1, pulse:.12, speed:1.4, fps:14, sat:.5, contrast:1.3, bright:-25 },
+  Excited: { bounce:10, pulse:.15, shake:1, speed:1.8, fps:14, sat:2.4 },
+  Sleepy:  { effect:"tint", tint:"#9fb4ff", wobble:2, pulse:.05, speed:.5, fps:6, sat:.7, bright:-20 },
+  Sad:     { speed:.6, fps:6, sat:.4, contrast:.9, bright:-20 },
+  Rewind:  { reverse:true, speed:1.5, fps:12 }
+};
+for (const m in MOODS) { const b = document.createElement("button"); b.textContent = m; b.style.padding = "7px 11px"; b.onclick = () => applyClaude(Object.assign({}, BASE, MOODS[m])); $("moods").appendChild(b); }
 buildSliders(); syncUI(); paintTab();
 for (const id of [...Object.keys(RANGE), "start", "end", "fit", "effect", "tint", ...BOOL]) $(id).addEventListener("input", readUI);
-$("send").onclick = askClaude; $("push").onclick = sendToEsp;
+$("send").onclick = askClaude;
+$("apply").onclick = () => { const t = $("reply").value.trim(); if (!t) return; $("reply").value = ""; $("manualout").hidden = true; applyReply(t); status(""); };
+function paintKey() {
+  const k = !!store.get("pc_key");
+  $("manual").hidden = k; $("send").textContent = k ? "Send" : "Copy prompt for AI";
+  $("askhint").textContent = "The AI can't draw new video. It sets the conversion controls above (speed, colours, effects, trim…). " + (k ? "Using your free Gemini key." : "No key: copy the prompt, paste it into any chat app (Claude, Gemini, ChatGPT), paste the reply back.");
+}
+paintKey(); $("push").onclick = sendToEsp;
 $("key").value = store.get("pc_key"); $("model").value = store.get("pc_model"); $("ip").value = store.get("pc_ip") || "192.168.4.1";
-$("key").onchange = e => store.set("pc_key", e.target.value.trim());
+$("key").onchange = e => { store.set("pc_key", e.target.value.trim()); paintKey(); };
 $("model").onchange = e => store.set("pc_model", e.target.value.trim());
 </script>
 </body>
