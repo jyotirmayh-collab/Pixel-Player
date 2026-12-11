@@ -45,18 +45,24 @@
 <body>
 <main>
   <h1>Pixel Studio</h1>
+  <div class="row" style="margin-bottom:12px">
+    <button id="tab-loop" class="primary" style="flex:1">1 · Idle loop</button>
+    <button id="tab-touch" style="flex:1">2 · On touch</button>
+  </div>
 
   <section>
-    <h2>1 · Video</h2>
+    <h2 id="vh">Video for the idle loop</h2>
     <div class="row">
       <label class="btn primary" style="margin:0;text-align:center;color:#1a1000">Choose video<input id="file" type="file" accept="video/*" hidden></label>
       <div id="vinfo" class="hint" style="margin:0">No video yet</div>
     </div>
+    <button id="usefirst" style="margin-top:10px" hidden>Use the loop video again</button>
+    <p id="slothint" class="hint"></p>
     <video id="vid" muted playsinline preload="auto" hidden></video>
   </section>
 
   <section id="studio" hidden>
-    <h2>2 · Pixel preview (160 × 90)</h2>
+    <h2>Pixel preview (160 × 90)</h2>
     <canvas id="pv" width="160" height="90"></canvas>
     <div id="frameinfo" class="hint"></div>
 
@@ -76,20 +82,17 @@
   </section>
 
   <section id="ask" hidden>
-    <h2>3 · Ask Claude</h2>
+    <h2>Ask Claude</h2>
     <div id="chat"></div>
-    <textarea id="prompt" placeholder="e.g. make it look like an old green gameboy, slower, loop back and forth"></textarea>
+    <textarea id="prompt" placeholder=""></textarea>
     <div class="row" style="margin-top:8px"><button id="send" class="primary">Send</button></div>
     <p class="hint">Claude can't draw new video. It reads your request and sets the conversion controls above (speed, colours, effects, trim…). Needs an API key in Settings.</p>
   </section>
 
   <section id="out" hidden>
-    <h2>4 · Send to ESP32</h2>
-    <p class="hint" style="margin:0 0 6px">Do the loop first, then pick another video (or the same one with new settings) for the touch reaction.</p>
+    <h2 id="outh">Send the loop to the ESP32</h2>
     <label style="margin-top:0">ESP32 address (shown on the display)</label>
     <input type="text" id="ip" inputmode="decimal" placeholder="192.168.1.50">
-    <label>Use this animation as</label>
-    <select id="slot"><option value="loop">Idle loop (plays forever)</option><option value="touch">Touch reaction (plays once per touch, then back to the loop)</option></select>
     <div class="row" style="margin-top:10px"><button id="push" class="primary">Send to display</button></div>
     <progress id="bar" max="1" value="0" hidden></progress>
   </section>
@@ -267,12 +270,12 @@ function render() {
     return o;
   });
   anim = { pal, idx, fps: S.fps, chunks: encode(idx) };
-  $("frameinfo").textContent = `${idx.length} frames · ${S.fps} fps · ${(idx.length / S.fps).toFixed(1)} s · ${((HDR + anim.chunks.reduce((a, c) => a + c.length + 2, 0)) / 1024).toFixed(0)} KB`;
   play();
 }
 
 function play() {
   clearInterval(timer);
+  $("frameinfo").textContent = `${anim.idx.length} frames · ${anim.fps} fps · ${(anim.idx.length / anim.fps).toFixed(1)} s · ${((HDR + anim.chunks.reduce((a, c) => a + c.length + 2, 0)) / 1024).toFixed(0)} KB`;
   const ctx = $("pv").getContext("2d"), img = ctx.createImageData(W, H); let i = 0;
   timer = setInterval(() => {
     const ix = anim.idx[i = (i + 1) % anim.idx.length], d = img.data, pal = anim.pal;
@@ -337,20 +340,20 @@ async function sendToEsp() {
   try {
     status("Contacting ESP32…");
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 5000);
-    const info = await fetch(espUrl() + "/info?slot=" + $("slot").value, { signal: ctl.signal }).then(r => r.json()).finally(() => clearTimeout(to));
+    const info = await fetch(espUrl() + "/info?slot=" + cur, { signal: ctl.signal }).then(r => r.json()).finally(() => clearTimeout(to));
     const pk = pack(info.capacity);
     if (!pk) throw new Error("no space on the ESP32");
     const { buf, n } = pk, fd = new FormData();
     fd.append("file", new Blob([buf]), "anim.bin");
     await new Promise((res, rej) => {
       const x = new XMLHttpRequest();
-      x.open("POST", espUrl() + "/upload?slot=" + $("slot").value); x.timeout = 120000;
+      x.open("POST", espUrl() + "/upload?slot=" + cur); x.timeout = 120000;
       x.upload.onprogress = e => { if (e.lengthComputable) { $("bar").value = e.loaded / e.total; status(`Sending ${Math.round(100 * e.loaded / e.total)}%`); } };
       x.onload = () => x.status === 200 ? res() : rej(new Error("ESP32 said: " + x.responseText));
       x.onerror = () => rej(new Error("connection lost")); x.ontimeout = () => rej(new Error("timed out"));
       x.send(fd);
     });
-    const what = $("slot").value === "touch" ? "Touch reaction saved - touch the screen to see it" : "Loop playing on the display";
+    const what = cur === "touch" ? "Touch reaction saved - touch the screen to see it" : "Loop playing on the display";
     status(n < anim.idx.length ? `${what} (trimmed to ${n} of ${anim.idx.length} frames to fit memory).` : what + ".", "ok");
   } catch (e) {
     status("Send failed: " + (e.name === "AbortError" ? "no answer from that address (same Wi-Fi as the phone?)" : e.message), "bad");
@@ -363,8 +366,7 @@ const SYSTEM = `You are the control brain of a phone app that converts a user's 
 {"say":"one or two short sentences to the user","settings":{...}}
 "settings" may contain any of these keys (omit the ones that should stay):
 shake (0-4, pixels of random jitter per frame, good for angry or scared), fps (2-15), colors (2-16), sat (0-3, 1 = original), contrast (0.5-2), bright (-60..60), speed (0.25-4, 2 = twice as fast), zoom (1-4), panx and pany (-1..1), start and end (seconds inside the video), reverse, pingpong, flip (true/false), fit ("cover" crops to fill, "contain" keeps the whole frame with black bars), effect ("none","grayscale","sepia","invert","scanlines","tint"), tint (#rrggbb, used by effect "tint"; e.g. old green gameboy = effect tint, tint #9bbc0f, colors 4).
-The ESP32 holds two animations: "loop" (idle, plays forever) and "touch" (plays once each time the user touches the screen, then the loop resumes). Add "slot":"loop" or "slot":"touch" next to "settings" to choose which one the current result is meant for.
-TOUCH RULE: when the user mentions touching/tapping the screen or a touch reaction and has NOT yet said what animation they want, do not guess. Put a question in "say" asking what the touch animation should look like, and offer 3-4 options that can be made from the loop video with these controls, e.g. angry shaking and red tint, fast speed-up, reverse/rewind, colour flash with invert, a different clip (trim start/end). Leave "settings" empty and set "slot":"touch". Once they answer, apply it and keep "slot":"touch".
+The ESP32 holds two animations: "loop" (idle, plays forever) and "touch" (plays once each time the user touches the screen, then the loop resumes). TOUCH RULE: if the message says Tab: TOUCH, the user is already designing the touch animation: apply their request directly (if it is too vague to act on, ask one short question with 3-4 options). If the message says Tab: LOOP and the user mentions touching/tapping the screen or a touch reaction and has NOT yet said what animation they want, do not guess. Put a question in "say" asking what the touch animation should look like, and offer 3-4 options that can be made from the loop video with these controls, e.g. angry shaking and red tint, fast speed-up, reverse/rewind, colour flash with invert, a different clip (trim start/end). Leave "settings" empty. Once they answer, tell them to open the "On touch" tab to apply it (you can still describe the settings).
 If the request cannot be done with these settings, say so honestly in "say" and give the closest settings. Fewer colours and lower fps look more retro.`;
 
 async function askClaude() {
@@ -372,7 +374,7 @@ async function askClaude() {
   if (!text) return;
   if (!key) { $("set").open = true; return status("Add your Anthropic API key in Settings first.", "bad"); }
   bubble("u", text); $("prompt").value = ""; $("send").disabled = true; status("Asking Claude…");
-  hist.push({ role: "user", content: `Video: ${dur.toFixed(1)} s, ${vid.videoWidth}x${vid.videoHeight}. Current settings: ${JSON.stringify(S)}\nRequest: ${text}` });
+  hist.push({ role: "user", content: `Video: ${dur.toFixed(1)} s, ${vid.videoWidth}x${vid.videoHeight}. Tab: ${cur === "touch" ? "TOUCH animation (plays once when the screen is touched)" : "idle LOOP animation"}. Current settings: ${JSON.stringify(S)}\nRequest: ${text}` });
   try {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -385,7 +387,7 @@ async function askClaude() {
     hist.push({ role: "assistant", content: reply });
     const m = reply.match(/\{[\s\S]*\}/); let o = {};
     try { o = JSON.parse(m[0]); } catch (e) { o = { say: reply.slice(0, 300) }; }
-    bubble("c", o.say || "Done."); if (o.slot === "loop" || o.slot === "touch") $("slot").value = o.slot;
+    bubble("c", o.say || "Done.");
     if (o.settings && typeof o.settings === "object") applyClaude(o.settings);
     status("");
   } catch (e) { hist.pop(); bubble("e", e.message); status(""); }
@@ -394,23 +396,57 @@ async function askClaude() {
 function bubble(cls, t) { const d = document.createElement("div"); d.className = "m " + cls; d.textContent = t; $("chat").appendChild(d); $("chat").scrollTop = 1e9; }
 
 // ---- wiring ----
-$("file").addEventListener("change", e => {
-  const f = e.target.files[0]; if (!f) return;
+let cur = "loop"; const slots = {};
+function loadVideo(url, name, saved) {
   clearInterval(timer); raw = null; rawKey = ""; anim = null; job++;
-  if (vid.src) URL.revokeObjectURL(vid.src);
-  vid.src = URL.createObjectURL(f); status("Loading video…");
+  vid.src = url; status("Loading video…");
   vid.onloadeddata = () => {
     dur = vid.duration;
     if (!isFinite(dur) || dur <= 0) return status("Could not read that video.", "bad");
-    $("vinfo").textContent = `${f.name} · ${dur.toFixed(1)} s · ${vid.videoWidth}×${vid.videoHeight}`;
+    $("vinfo").textContent = `${name} · ${dur.toFixed(1)} s · ${vid.videoWidth}×${vid.videoHeight}`;
     for (const k of ["start", "end"]) { $(k).min = 0; $(k).max = dur; $(k).step = .1; }
-    Object.assign(S, DEF, { end: Math.min(dur, 12) });
+    Object.assign(S, DEF, saved ? saved.S : { end: Math.min(dur, 12) });
     syncUI(); for (const id of ["studio", "ask", "out"]) $(id).hidden = false;
-    rebuild();
+    if (saved && saved.anim) { raw = saved.raw; rawKey = saved.rawKey; anim = saved.anim; status(""); play(); } else rebuild();
   };
   vid.onerror = () => status("This phone can't decode that video format.", "bad");
+}
+$("file").addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  loadVideo(URL.createObjectURL(f), f.name);
+  slots[cur] = { url: vid.src, name: f.name };
+  e.target.value = "";
 });
-buildSliders(); syncUI();
+
+const TXT = {
+  loop: { vh: "Video for the idle loop", outh: "Send the loop to the ESP32", hint: "This plays forever on the display.", ph: "e.g. make it look like an old green gameboy, slower, loop back and forth" },
+  touch: { vh: "Video for the touch animation", outh: "Send the touch animation to the ESP32", hint: "This plays once every time you touch the screen, then the loop comes back. Use the loop video again or choose a new one, then tell Claude what the touch should do.", ph: "e.g. the cat wakes up angry: shake, red tint, fast, then rewind" }
+};
+function paintTab() {
+  $("tab-loop").className = cur === "loop" ? "primary" : ""; $("tab-touch").className = cur === "touch" ? "primary" : "";
+  $("tab-loop").style.flex = $("tab-touch").style.flex = "1";
+  $("vh").textContent = TXT[cur].vh; $("outh").textContent = TXT[cur].outh; $("slothint").textContent = TXT[cur].hint; $("prompt").placeholder = TXT[cur].ph;
+  $("usefirst").hidden = !(cur === "touch" && slots.loop && slots.loop.url);
+}
+function switchTab(t) {
+  if (t === cur) return;
+  slots[cur] = Object.assign(slots[cur] || {}, { S: { ...S }, raw, rawKey, anim, hist: hist.slice(), chat: $("chat").innerHTML, name: $("vinfo").textContent.split(" · ")[0] });
+  clearInterval(timer); job++; cur = t; paintTab();
+  const n = slots[cur];
+  hist.length = 0; $("chat").innerHTML = "";
+  status("");
+  if (n && n.url) {
+    hist.push(...(n.hist || [])); $("chat").innerHTML = n.chat || "";
+    loadVideo(n.url, n.name || "video", n.S ? n : null);
+  } else {
+    raw = null; rawKey = ""; anim = null; dur = 0; $("vinfo").textContent = "No video yet";
+    for (const id of ["studio", "ask", "out"]) $(id).hidden = true;
+  }
+}
+$("tab-loop").onclick = () => switchTab("loop"); $("tab-touch").onclick = () => switchTab("touch");
+$("usefirst").onclick = () => { const l = slots.loop; slots.touch = { url: l.url, name: l.name }; loadVideo(l.url, l.name); };
+
+buildSliders(); syncUI(); paintTab();
 for (const id of [...Object.keys(RANGE), "start", "end", "fit", "effect", "tint", ...BOOL]) $(id).addEventListener("input", readUI);
 $("send").onclick = askClaude; $("push").onclick = sendToEsp;
 $("key").value = store.get("pc_key"); $("model").value = store.get("pc_model"); $("ip").value = store.get("pc_ip") || "192.168.4.1";
