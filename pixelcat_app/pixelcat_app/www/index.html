@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121212">
+<title>Pixel Studio</title>
+<style>
+  :root { --bg:#121212; --card:#1b1b1b; --line:#2c2c2c; --text:#ececec; --dim:#9a9a9a; --acc:#ff8a3d; --bad:#ff6b6b; --ok:#6fd08c; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 system-ui,-apple-system,Roboto,sans-serif; }
+  main { max-width:520px; margin:0 auto; padding:16px 14px 48px; padding-top:max(16px, env(safe-area-inset-top)); }
+  h1 { font-size:20px; margin:4px 0 14px; font-weight:650; }
+  h2 { font-size:12px; margin:0 0 10px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  button, .btn { font:inherit; color:var(--text); background:#2a2a2a; border:1px solid #3a3a3a; border-radius:8px; padding:10px 14px; cursor:pointer; }
+  button.primary, .btn.primary { background:var(--acc); border-color:var(--acc); color:#1a1000; font-weight:600; }
+  button:disabled { opacity:.45; }
+  input[type=text], input[type=password], textarea, select { width:100%; font:inherit; color:var(--text); background:#111; border:1px solid #3a3a3a; border-radius:8px; padding:9px 10px; }
+  textarea { resize:vertical; min-height:60px; }
+  canvas { width:100%; aspect-ratio:16/9; display:block; background:#000; border-radius:8px; image-rendering:pixelated; }
+  label { display:block; color:var(--dim); font-size:13px; margin:10px 0 4px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row > * { flex:1; }
+  .row > button { flex:0 0 auto; }
+  .ctl { display:grid; grid-template-columns:92px 1fr 44px; gap:8px; align-items:center; margin:2px 0; }
+  .ctl span { color:var(--dim); font-size:13px; }
+  .ctl output { text-align:right; font-variant-numeric:tabular-nums; font-size:13px; }
+  input[type=range] { width:100%; accent-color:var(--acc); }
+  .checks { display:flex; gap:16px; margin:10px 0 2px; flex-wrap:wrap; }
+  .checks label { display:flex; gap:6px; align-items:center; margin:0; color:var(--text); }
+  #chat { max-height:260px; overflow:auto; margin-bottom:10px; }
+  .m { padding:8px 10px; border-radius:8px; margin:6px 0; white-space:pre-wrap; }
+  .m.u { background:#2a2a2a; margin-left:28px; }
+  .m.c { background:#241a12; border:1px solid #3a2a1c; margin-right:28px; }
+  .m.e { color:var(--bad); }
+  .hint { color:var(--dim); font-size:13px; margin:6px 0 0; }
+  #status { min-height:20px; margin:10px 0 0; font-size:14px; }
+  #status.bad { color:var(--bad); } #status.ok { color:var(--ok); }
+  progress { width:100%; height:6px; margin-top:8px; accent-color:var(--acc); }
+  details summary { cursor:pointer; color:var(--dim); font-size:12px; letter-spacing:.08em; text-transform:uppercase; font-weight:600; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pixel Studio</h1>
+
+  <section>
+    <h2>1 · Video</h2>
+    <div class="row">
+      <label class="btn primary" style="margin:0;text-align:center;color:#1a1000">Choose video<input id="file" type="file" accept="video/*" hidden></label>
+      <div id="vinfo" class="hint" style="margin:0">No video yet</div>
+    </div>
+    <video id="vid" muted playsinline preload="auto" hidden></video>
+  </section>
+
+  <section id="studio" hidden>
+    <h2>2 · Pixel preview (160 × 90)</h2>
+    <canvas id="pv" width="160" height="90"></canvas>
+    <div id="frameinfo" class="hint"></div>
+
+    <div class="ctl"><span>Start (s)</span><input type="range" id="start"><output></output></div>
+    <div class="ctl"><span>End (s)</span><input type="range" id="end"><output></output></div>
+    <div id="sliders"></div>
+    <div class="row" style="margin-top:8px">
+      <div><label>Framing</label><select id="fit"><option value="cover">Fill (crop)</option><option value="contain">Fit (bars)</option></select></div>
+      <div><label>Effect</label><select id="effect"><option value="none">None</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="scanlines">Scanlines</option><option value="tint">Tint</option></select></div>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="reverse"> Reverse</label>
+      <label><input type="checkbox" id="pingpong"> Ping-pong</label>
+      <label><input type="checkbox" id="flip"> Mirror</label>
+      <label>Tint <input type="color" id="tint" style="vertical-align:middle;border:0;background:none;width:34px;height:24px;padding:0"></label>
+    </div>
+  </section>
+
+  <section id="ask" hidden>
+    <h2>3 · Ask Claude</h2>
+    <div id="chat"></div>
+    <textarea id="prompt" placeholder="e.g. make it look like an old green gameboy, slower, loop back and forth"></textarea>
+    <div class="row" style="margin-top:8px"><button id="send" class="primary">Send</button></div>
+    <p class="hint">Claude can't draw new video. It reads your request and sets the conversion controls above (speed, colours, effects, trim…). Needs an API key in Settings.</p>
+  </section>
+
+  <section id="out" hidden>
+    <h2>4 · Send to ESP32</h2>
+    <p class="hint" style="margin:0 0 6px">Do the loop first, then pick another video (or the same one with new settings) for the touch reaction.</p>
+    <label style="margin-top:0">ESP32 address (shown on the display)</label>
+    <input type="text" id="ip" inputmode="decimal" placeholder="192.168.1.50">
+    <label>Use this animation as</label>
+    <select id="slot"><option value="loop">Idle loop (plays forever)</option><option value="touch">Touch reaction (plays once per touch, then back to the loop)</option></select>
+    <div class="row" style="margin-top:10px"><button id="push" class="primary">Send to display</button></div>
+    <progress id="bar" max="1" value="0" hidden></progress>
+  </section>
+
+  <div id="status"></div>
+
+  <section style="margin-top:12px">
+    <details id="set">
+      <summary>Settings</summary>
+      <label>Anthropic API key (stored only on this phone)</label>
+      <input type="password" id="key" placeholder="sk-ant-..." autocomplete="off">
+      <label>Model</label>
+      <input type="text" id="model" placeholder="claude-sonnet-5-5">
+      <p class="hint">API usage is billed to your Anthropic API account, separate from the Claude app subscription.</p>
+    </details>
+  </section>
+</main>
+
+<script>
+"use strict";
+const W = 160, H = 90, HDR = 45, MAXF = 240, $ = id => document.getElementById(id);
+const store = {
+  get: k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+
+// ---- conversion settings (Claude edits these too) ----
+const DEF = { fps:10, colors:16, sat:1.4, contrast:1.15, bright:0, speed:1, shake:0, zoom:1, panx:0, pany:0,
+              start:0, end:0, reverse:false, pingpong:false, flip:false, fit:"cover", effect:"none", tint:"#ffb066" };
+const S = Object.assign({}, DEF);
+const RANGE = { fps:[2,15,1], colors:[2,16,1], sat:[0,3,.05], contrast:[.5,2,.05], bright:[-60,60,1],
+                speed:[.25,4,.05], shake:[0,4,1], zoom:[1,4,.05], panx:[-1,1,.05], pany:[-1,1,.05] };
+const LABEL = { fps:"Frames/sec", colors:"Colours", sat:"Saturation", contrast:"Contrast", bright:"Brightness",
+                speed:"Speed", shake:"Shake (px)", zoom:"Zoom", panx:"Pan X", pany:"Pan Y" };
+const ENUM = { fit:["cover","contain"], effect:["none","grayscale","sepia","invert","scanlines","tint"] };
+const BOOL = ["reverse","pingpong","flip"];
+
+let vid = $("vid"), dur = 0, raw = null, rawKey = "", anim = null, job = 0, timer = null, deb = null;
+const hist = [];
+
+function status(msg, cls) { const s = $("status"); s.textContent = msg || ""; s.className = cls || ""; }
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+// ---- controls ----
+function buildSliders() {
+  const box = $("sliders");
+  for (const k in RANGE) {
+    const [a, b, st] = RANGE[k], row = document.createElement("div");
+    row.className = "ctl";
+    row.innerHTML = `<span>${LABEL[k]}</span><input type="range" id="${k}" min="${a}" max="${b}" step="${st}"><output></output>`;
+    box.appendChild(row);
+  }
+}
+function syncUI() {
+  for (const k of [...Object.keys(RANGE), "start", "end"]) {
+    const el = $(k); el.value = S[k]; el.nextElementSibling.textContent = +(+S[k]).toFixed(2);
+  }
+  for (const k of BOOL) $(k).checked = S[k];
+  for (const k in ENUM) $(k).value = S[k];
+  $("tint").value = S.tint;
+}
+function readUI(e) {
+  const k = e.target.id;
+  if (k in RANGE || k === "start" || k === "end") S[k] = +e.target.value;
+  else if (BOOL.includes(k)) S[k] = e.target.checked;
+  else if (k in ENUM) S[k] = e.target.value;
+  else if (k === "tint") S[k] = e.target.value;
+  else return;
+  if (S.end - S.start < 0.3) { if (k === "start") S.start = Math.max(0, S.end - 0.3); else S.end = Math.min(dur, S.start + 0.3); }
+  syncUI(); schedule();
+}
+
+function applyClaude(o) {            // clamp whatever Claude returned, ignore unknown keys
+  for (const k in RANGE) if (typeof o[k] === "number" && isFinite(o[k])) S[k] = clamp(o[k], RANGE[k][0], RANGE[k][1]);
+  for (const k of ["start", "end"]) if (typeof o[k] === "number" && isFinite(o[k])) S[k] = clamp(o[k], 0, dur);
+  if (S.end - S.start < 0.3) { S.start = 0; S.end = dur; }
+  for (const k of BOOL) if (typeof o[k] === "boolean") S[k] = o[k];
+  for (const k in ENUM) if (ENUM[k].includes(o[k])) S[k] = o[k];
+  if (/^#[0-9a-f]{6}$/i.test(o.tint || "")) S.tint = o.tint;
+  S.fps = Math.round(S.fps); S.colors = Math.round(S.colors);
+  syncUI(); schedule();
+}
+
+// ---- video -> raw 160x90 frames ----
+const seek = t => new Promise(res => {
+  if (Math.abs(vid.currentTime - t) < 1e-3 && vid.readyState >= 2) return res();
+  const done = () => { vid.removeEventListener("seeked", done); clearTimeout(to); res(); };
+  const to = setTimeout(done, 3000);
+  vid.addEventListener("seeked", done); vid.currentTime = t;
+});
+
+async function extract(my) {
+  const n = clamp(Math.floor((S.end - S.start) * S.fps / S.speed), 1, MAXF);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.imageSmoothingQuality = "high";
+  const vw = vid.videoWidth, vh = vid.videoHeight, ar = W / H;
+  let sw, sh;
+  if ((S.fit === "cover") === (vw / vh > ar)) { sh = vh; sw = vh * ar; } else { sw = vw; sh = vw / ar; }
+  sw /= S.zoom; sh /= S.zoom;
+  const sx = (vw - sw) / 2 + S.panx * Math.abs(vw - sw) / 2, sy = (vh - sh) / 2 + S.pany * Math.abs(vh - sh) / 2;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    if (my !== job) return null;
+    await seek(clamp(S.start + i * S.speed / S.fps, 0, Math.max(0, dur - 0.05)));
+    x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = "#000"; x.fillRect(0, 0, W, H);
+    if (S.flip) x.setTransform(-1, 0, 0, 1, W, 0);
+    const jx = S.shake ? Math.round((Math.random() * 2 - 1) * S.shake) : 0, jy = S.shake ? Math.round((Math.random() * 2 - 1) * S.shake) : 0;
+    x.drawImage(vid, sx, sy, sw, sh, jx, jy, W, H);
+    out.push(x.getImageData(0, 0, W, H).data);
+    if (i % 5 === 0) { status(`Reading frames ${i + 1}/${n}…`); await new Promise(r => setTimeout(r)); }
+  }
+  return out;
+}
+
+// ---- colour adjust, effect, palette ----
+function adjust(rgba) {
+  const o = new Uint8Array(W * H * 3);
+  const tr = parseInt(S.tint.slice(1, 3), 16), tg = parseInt(S.tint.slice(3, 5), 16), tb = parseInt(S.tint.slice(5, 7), 16);
+  for (let p = 0; p < W * H; p++) {
+    let r = rgba[p * 4], g = rgba[p * 4 + 1], b = rgba[p * 4 + 2];
+    const l = .299 * r + .587 * g + .114 * b;
+    r = l + (r - l) * S.sat; g = l + (g - l) * S.sat; b = l + (b - l) * S.sat;
+    r = (r - 128) * S.contrast + 128 + S.bright; g = (g - 128) * S.contrast + 128 + S.bright; b = (b - 128) * S.contrast + 128 + S.bright;
+    switch (S.effect) {
+      case "grayscale": { const y = .299 * r + .587 * g + .114 * b; r = g = b = y; break; }
+      case "sepia": { const R = r, G = g, B = b; r = .393 * R + .769 * G + .189 * B; g = .349 * R + .686 * G + .168 * B; b = .272 * R + .534 * G + .131 * B; break; }
+      case "invert": r = 255 - r; g = 255 - g; b = 255 - b; break;
+      case "tint": { const y = (.299 * r + .587 * g + .114 * b) / 255; r = tr * y; g = tg * y; b = tb * y; break; }
+      case "scanlines": if (((p / W) | 0) & 1) { r *= .6; g *= .6; b *= .6; } break;
+    }
+    o[p * 3] = clamp(r, 0, 255); o[p * 3 + 1] = clamp(g, 0, 255); o[p * 3 + 2] = clamp(b, 0, 255);
+  }
+  return o;
+}
+
+function palette(frames, k) {           // k-means with k-means++ start, on ~30k sampled pixels
+  const tot = frames.length * W * H, step = Math.ceil(tot / 30000), pts = [];
+  for (let p = 0; p < tot; p += step) { const f = frames[(p / (W * H)) | 0], o = (p % (W * H)) * 3; pts.push([f[o], f[o + 1], f[o + 2]]); }
+  let seed = 12345; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  const cen = [pts[(rnd() * pts.length) | 0].slice()], dist = pts.map(p => d2(p, cen[0]));
+  while (cen.length < k) {
+    let sum = dist.reduce((a, b) => a + b, 0);
+    if (sum === 0) { cen.push(cen[0].slice()); continue; }
+    let r = rnd() * sum, i = 0; while (i < pts.length - 1 && (r -= dist[i]) > 0) i++;
+    cen.push(pts[i].slice()); for (let j = 0; j < pts.length; j++) dist[j] = Math.min(dist[j], d2(pts[j], pts[i]));
+  }
+  for (let it = 0; it < 8; it++) {
+    const acc = cen.map(() => [0, 0, 0, 0]);
+    for (const p of pts) { let bi = 0, bd = 1e9; for (let c = 0; c < k; c++) { const d = d2(p, cen[c]); if (d < bd) { bd = d; bi = c; } } const a = acc[bi]; a[0] += p[0]; a[1] += p[1]; a[2] += p[2]; a[3]++; }
+    acc.forEach((a, c) => { if (a[3]) cen[c] = [a[0] / a[3], a[1] / a[3], a[2] / a[3]]; });
+  }
+  const pal = cen.map(c => c.map(Math.round));
+  while (pal.length < 16) pal.push([0, 0, 0]);
+  return pal;
+}
+
+function render() {
+  let fr = raw.slice();
+  if (S.reverse) fr.reverse();
+  if (S.pingpong && fr.length > 2) fr = fr.concat(fr.slice(1, -1).reverse());
+  fr = fr.slice(0, MAXF).map(adjust);
+  const pal = palette(fr, S.colors), k = S.colors;
+  let prev = null;
+  const idx = fr.map(f => {
+    const o = new Uint8Array(W * H);
+    for (let p = 0; p < W * H; p++) {
+      const r = f[p * 3], g = f[p * 3 + 1], b = f[p * 3 + 2]; let bi = 0, bd = 1e9;
+      for (let c = 0; c < k; c++) { const q = pal[c], d = (r - q[0]) ** 2 + (g - q[1]) ** 2 + (b - q[2]) ** 2; if (d < bd) { bd = d; bi = c; } }
+      if (prev) { const q = pal[prev[p]], d = (r - q[0]) ** 2 + (g - q[1]) ** 2 + (b - q[2]) ** 2; if (d <= bd * 1.4 + 100) bi = prev[p]; }   // keep last colour if almost as good: less flicker, smaller file
+      o[p] = bi;
+    }
+    prev = o;
+    return o;
+  });
+  anim = { pal, idx, fps: S.fps, chunks: encode(idx) };
+  $("frameinfo").textContent = `${idx.length} frames · ${S.fps} fps · ${(idx.length / S.fps).toFixed(1)} s · ${((HDR + anim.chunks.reduce((a, c) => a + c.length + 2, 0)) / 1024).toFixed(0)} KB`;
+  play();
+}
+
+function play() {
+  clearInterval(timer);
+  const ctx = $("pv").getContext("2d"), img = ctx.createImageData(W, H); let i = 0;
+  timer = setInterval(() => {
+    const ix = anim.idx[i = (i + 1) % anim.idx.length], d = img.data, pal = anim.pal;
+    for (let p = 0; p < W * H; p++) { const c = pal[ix[p]]; d[p * 4] = c[0]; d[p * 4 + 1] = c[1]; d[p * 4 + 2] = c[2]; d[p * 4 + 3] = 255; }
+    ctx.putImageData(img, 0, 0);
+  }, 1000 / anim.fps);
+}
+
+function schedule() { clearTimeout(deb); deb = setTimeout(rebuild, 350); }
+async function rebuild() {
+  if (!dur) return;
+  const my = ++job, key = JSON.stringify([S.start, S.end, S.fps, S.speed, S.zoom, S.panx, S.pany, S.flip, S.fit, S.shake]);
+  try {
+    if (key !== rawKey) { const r = await extract(my); if (!r) return; raw = r; rawKey = key; }
+    status("Converting…"); await new Promise(r => setTimeout(r));
+    if (my !== job) return;
+    render(); status("");
+  } catch (e) { status("Could not convert: " + e.message, "bad"); }
+}
+
+// ---- file format for the ESP32 (see pixel_player.ino) ----
+// each frame = XOR with the previous frame (packed 2 px/byte), then PackBits: 0..127 = copy n+1 bytes, 128..255 = repeat next byte (c-126) times
+function rle(d) {
+  const o = []; let i = 0;
+  while (i < d.length) {
+    let r = 1; while (i + r < d.length && d[i + r] === d[i] && r < 129) r++;
+    if (r >= 2) { o.push(126 + r, d[i]); i += r; continue; }
+    let j = i; while (j < d.length && j - i < 128 && !(j + 1 < d.length && d[j] === d[j + 1])) j++;
+    o.push(j - i - 1); for (let k = i; k < j; k++) o.push(d[k]); i = j;
+  }
+  return Uint8Array.from(o);
+}
+function encode(idx) {
+  let prev = new Uint8Array(W * H / 2);
+  return idx.map(ix => {
+    const cur = new Uint8Array(W * H / 2), d = new Uint8Array(W * H / 2);
+    for (let p = 0; p < W * H; p += 2) cur[p >> 1] = (ix[p] << 4) | ix[p + 1];
+    for (let i = 0; i < cur.length; i++) d[i] = cur[i] ^ prev[i];
+    prev = cur; return rle(d);
+  });
+}
+function pack(limit) {                  // as many frames as fit in `limit` bytes
+  let n = 0, tot = HDR;
+  while (n < anim.chunks.length && tot + anim.chunks[n].length + 2 <= limit) tot += anim.chunks[n++].length + 2;
+  if (!n) return null;
+  const buf = new Uint8Array(tot), dl = tot - HDR;
+  buf.set([80, 88, 65, 50, W, H, anim.fps, n & 255, n >> 8]);       // "PXA2", w, h, fps, frames (u16 LE)
+  anim.pal.forEach((c, i) => { const v = ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3); buf[9 + 2 * i] = v & 255; buf[10 + 2 * i] = v >> 8; });
+  buf.set([dl & 255, (dl >> 8) & 255, (dl >> 16) & 255, dl >>> 24], 41);
+  let o = HDR;
+  for (let f = 0; f < n; f++) { const c = anim.chunks[f]; buf[o++] = c.length & 255; buf[o++] = c.length >> 8; buf.set(c, o); o += c.length; }
+  return { buf, n };
+}
+
+function espUrl() { return "http://" + $("ip").value.trim().replace(/^https?:\/\//, "").replace(/\/+$/, ""); }
+
+async function sendToEsp() {
+  if (!anim) return;
+  if (!$("ip").value.trim()) return status("Type the ESP32 address first (it is on the display).", "bad");
+  store.set("pc_ip", $("ip").value.trim());
+  $("push").disabled = true; $("bar").hidden = false; $("bar").value = 0;
+  try {
+    status("Contacting ESP32…");
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 5000);
+    const info = await fetch(espUrl() + "/info?slot=" + $("slot").value, { signal: ctl.signal }).then(r => r.json()).finally(() => clearTimeout(to));
+    const pk = pack(info.capacity);
+    if (!pk) throw new Error("no space on the ESP32");
+    const { buf, n } = pk, fd = new FormData();
+    fd.append("file", new Blob([buf]), "anim.bin");
+    await new Promise((res, rej) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", espUrl() + "/upload?slot=" + $("slot").value); x.timeout = 120000;
+      x.upload.onprogress = e => { if (e.lengthComputable) { $("bar").value = e.loaded / e.total; status(`Sending ${Math.round(100 * e.loaded / e.total)}%`); } };
+      x.onload = () => x.status === 200 ? res() : rej(new Error("ESP32 said: " + x.responseText));
+      x.onerror = () => rej(new Error("connection lost")); x.ontimeout = () => rej(new Error("timed out"));
+      x.send(fd);
+    });
+    const what = $("slot").value === "touch" ? "Touch reaction saved - touch the screen to see it" : "Loop playing on the display";
+    status(n < anim.idx.length ? `${what} (trimmed to ${n} of ${anim.idx.length} frames to fit memory).` : what + ".", "ok");
+  } catch (e) {
+    status("Send failed: " + (e.name === "AbortError" ? "no answer from that address (same Wi-Fi as the phone?)" : e.message), "bad");
+  }
+  $("push").disabled = false; $("bar").hidden = true;
+}
+
+// ---- Claude ----
+const SYSTEM = `You are the control brain of a phone app that converts a user's video into a tiny 160x90 pixel-art animation (max 16 colours) shown on a small ESP32 screen. You cannot generate video or images. You only choose conversion settings. Reply with ONLY one JSON object, no markdown:
+{"say":"one or two short sentences to the user","settings":{...}}
+"settings" may contain any of these keys (omit the ones that should stay):
+shake (0-4, pixels of random jitter per frame, good for angry or scared), fps (2-15), colors (2-16), sat (0-3, 1 = original), contrast (0.5-2), bright (-60..60), speed (0.25-4, 2 = twice as fast), zoom (1-4), panx and pany (-1..1), start and end (seconds inside the video), reverse, pingpong, flip (true/false), fit ("cover" crops to fill, "contain" keeps the whole frame with black bars), effect ("none","grayscale","sepia","invert","scanlines","tint"), tint (#rrggbb, used by effect "tint"; e.g. old green gameboy = effect tint, tint #9bbc0f, colors 4).
+The ESP32 holds two animations: "loop" (idle, plays forever) and "touch" (plays once each time the user touches the screen, then the loop resumes). Add "slot":"loop" or "slot":"touch" next to "settings" to choose which one the current result is meant for.
+TOUCH RULE: when the user mentions touching/tapping the screen or a touch reaction and has NOT yet said what animation they want, do not guess. Put a question in "say" asking what the touch animation should look like, and offer 3-4 options that can be made from the loop video with these controls, e.g. angry shaking and red tint, fast speed-up, reverse/rewind, colour flash with invert, a different clip (trim start/end). Leave "settings" empty and set "slot":"touch". Once they answer, apply it and keep "slot":"touch".
+If the request cannot be done with these settings, say so honestly in "say" and give the closest settings. Fewer colours and lower fps look more retro.`;
+
+async function askClaude() {
+  const text = $("prompt").value.trim(), key = store.get("pc_key");
+  if (!text) return;
+  if (!key) { $("set").open = true; return status("Add your Anthropic API key in Settings first.", "bad"); }
+  bubble("u", text); $("prompt").value = ""; $("send").disabled = true; status("Asking Claude…");
+  hist.push({ role: "user", content: `Video: ${dur.toFixed(1)} s, ${vid.videoWidth}x${vid.videoHeight}. Current settings: ${JSON.stringify(S)}\nRequest: ${text}` });
+  try {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+      body: JSON.stringify({ model: store.get("pc_model") || "claude-sonnet-5-5", max_tokens: 700, system: SYSTEM, messages: hist.slice(-10) })
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error && data.error.message || "HTTP " + r.status);
+    const reply = data.content.map(b => b.text || "").join("");
+    hist.push({ role: "assistant", content: reply });
+    const m = reply.match(/\{[\s\S]*\}/); let o = {};
+    try { o = JSON.parse(m[0]); } catch (e) { o = { say: reply.slice(0, 300) }; }
+    bubble("c", o.say || "Done."); if (o.slot === "loop" || o.slot === "touch") $("slot").value = o.slot;
+    if (o.settings && typeof o.settings === "object") applyClaude(o.settings);
+    status("");
+  } catch (e) { hist.pop(); bubble("e", e.message); status(""); }
+  $("send").disabled = false;
+}
+function bubble(cls, t) { const d = document.createElement("div"); d.className = "m " + cls; d.textContent = t; $("chat").appendChild(d); $("chat").scrollTop = 1e9; }
+
+// ---- wiring ----
+$("file").addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  clearInterval(timer); raw = null; rawKey = ""; anim = null; job++;
+  if (vid.src) URL.revokeObjectURL(vid.src);
+  vid.src = URL.createObjectURL(f); status("Loading video…");
+  vid.onloadeddata = () => {
+    dur = vid.duration;
+    if (!isFinite(dur) || dur <= 0) return status("Could not read that video.", "bad");
+    $("vinfo").textContent = `${f.name} · ${dur.toFixed(1)} s · ${vid.videoWidth}×${vid.videoHeight}`;
+    for (const k of ["start", "end"]) { $(k).min = 0; $(k).max = dur; $(k).step = .1; }
+    Object.assign(S, DEF, { end: Math.min(dur, 12) });
+    syncUI(); for (const id of ["studio", "ask", "out"]) $(id).hidden = false;
+    rebuild();
+  };
+  vid.onerror = () => status("This phone can't decode that video format.", "bad");
+});
+buildSliders(); syncUI();
+for (const id of [...Object.keys(RANGE), "start", "end", "fit", "effect", "tint", ...BOOL]) $(id).addEventListener("input", readUI);
+$("send").onclick = askClaude; $("push").onclick = sendToEsp;
+$("key").value = store.get("pc_key"); $("model").value = store.get("pc_model"); $("ip").value = store.get("pc_ip") || "192.168.4.1";
+$("key").onchange = e => store.set("pc_key", e.target.value.trim());
+$("model").onchange = e => store.set("pc_model", e.target.value.trim());
+</script>
+</body>
+</html>
